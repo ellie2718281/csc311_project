@@ -132,6 +132,18 @@ def split_by_student(ids, val_frac=0.2, seed=42):
     return ids.isin(train_ids), ids.isin(val_ids)
 
 
+def split_three_way(ids, val_frac=0.15, test_frac=0.15, seed=42):
+    """70/15/15 train/val/test split — all 3 rows per student stay together."""
+    rng = np.random.default_rng(seed)
+    students = rng.permutation(ids.unique())
+    n_test = int(len(students) * test_frac)
+    n_val  = int(len(students) * val_frac)
+    test_ids  = students[:n_test]
+    val_ids   = students[n_test:n_test + n_val]
+    train_ids = students[n_test + n_val:]
+    return ids.isin(train_ids), ids.isin(val_ids), ids.isin(test_ids)
+
+
 def add_interactions(feats):
     f = feats.copy()
     # basketball is mostly indoors and played in winter too
