@@ -1,10 +1,13 @@
-model,cv_acc,test_acc,test_f1,ensemble_test_acc
-NB (Bernoulli),0.9181,0.908,0.9084,0.908
-GBDT,0.911,,,
-Softmax (separate text),0.9066,,,
-NB (Multinomial),0.9009,,,
-NB (Complement),0.8994,,,
-Softmax (combined text),0.898,,,
-Softmax (interactions),0.8966,,,
-Softmax (SVD text),0.8922,,,
-LDA,0.8104,,,
+model,cv_acc,test_acc,test_f1
+Softmax (combined text),0.8993832870798644,,
+Softmax (separate text),0.9080481036077707,,
+Softmax (SVD text),0.8921985815602836,,
+Softmax (interactions),0.896577243293247,,
+GBDT,0.911008325624422,,
+LinearSVC,0.913845205057046,,
+NBSVM,0.9180388529139686,,
+NB (Bernoulli),0.9181005242059822,0.9080459770114943,0.9084246686127564
+NB (Multinomial),0.9009250693802036,,
+NB (Complement),0.8994141227258712,,
+LDA,0.8103607770582795,,
+Ensemble (weighted soft vote),,0.9195402298850575,0.920003169463504
