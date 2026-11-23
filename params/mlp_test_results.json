@@ -1,0 +1,40 @@
+{
+  "model": "mlp_softmax",
+  "hyperparameters": {
+    "hidden": [
+      128
+    ],
+    "dropout": 0.5792796066207226,
+    "lr": 0.000921736687521619,
+    "weight_decay": 0.013518886099402095,
+    "batch_size": 16,
+    "min_df": 3
+  },
+  "test_accuracy": 0.875968992248062,
+  "test_macro_f1": 0.8758379924928472,
+  "test_log_loss": 0.3629252016544342,
+  "labels": [
+    "Soccer",
+    "Baseball",
+    "Basketball"
+  ],
+  "confusion_matrix": [
+    [
+      37,
+      4,
+      2
+    ],
+    [
+      2,
+      36,
+      5
+    ],
+    [
+      1,
+      2,
+      40
+    ]
+  ],
+  "cv_log_loss": 0.29993340075016023,
+  "cv_acc": 0.8838367346938776
+}
