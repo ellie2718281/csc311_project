@@ -1,0 +1,48 @@
+{
+  "model": "catboost_random_search",
+  "n_iter": 40,
+  "fixed_params": {
+    "loss_function": "MultiClass",
+    "random_seed": 42,
+    "verbose": 0,
+    "thread_count": -1
+  },
+  "best_params": {
+    "bagging_temperature": 0.19435298754153707,
+    "depth": 8,
+    "iterations": 862,
+    "l2_leaf_reg": 1.6103529616948882,
+    "learning_rate": 0.05829559595668967,
+    "random_strength": 4.386865359639777,
+    "rsm": 0.818538032427943,
+    "min_df": 2
+  },
+  "cv_log_loss": 0.23095151905183425,
+  "cv_acc": 0.9123650940487202,
+  "cv_f1": 0.9119176023610855,
+  "test_accuracy": 0.896551724137931,
+  "test_macro_f1": 0.8960392870140846,
+  "test_log_loss": 0.302964150145018,
+  "labels": [
+    "Soccer",
+    "Baseball",
+    "Basketball"
+  ],
+  "confusion_matrix": [
+    [
+      47,
+      6,
+      5
+    ],
+    [
+      1,
+      53,
+      4
+    ],
+    [
+      0,
+      2,
+      56
+    ]
+  ]
+}
