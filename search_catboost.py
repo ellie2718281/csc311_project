@@ -11,6 +11,11 @@ WHAT RANDOMIZED SEARCH DOES
     settings to tune, random draws cover the important ones better than a
     coarse grid for the same number of runs.
 
+    For every configuration, 5 brand-new models are trained (one per fold)
+    and thrown away after scoring; only the scores are kept. The best
+    configuration is then trained once more on all development data and
+    scored on the test set.
+
 HOW THE BEST CONFIGURATION IS CHOSEN
     By mean validation log loss (lower is better). Log loss uses the
     predicted probabilities, so it separates configurations that tie on
@@ -30,42 +35,53 @@ import pandas as pd
 from scipy.stats import loguniform, randint, uniform
 from sklearn.metrics import (accuracy_score, confusion_matrix, f1_score,
                              log_loss)
-from sklearn.model_selection import GroupKFold, RandomizedSearchCV
+from sklearn.model_selection import GroupKFold, ParameterSampler, cross_validate
 
 from preprocess import LABEL_INV, load_data, split_by_student
 from train_catboost import (CATBOOST_PARAMS, N_FOLDS, SEED, SEPARATE_TEXT,
                             TEST_FRAC, TEXT_FIELDS, build_pipeline,
                             make_input)
 
-# Ranges to sample from. Names are "<pipeline step>__<setting>": "clf" is
-# CatBoost and "features__<step>" is a TF-IDF vectorizer (see build_pipeline).
+# Ranges to sample from. Every setting is drawn independently for each
+# configuration.
 SEARCH_SPACE = {
-    # tree depth: whole numbers 3..8
-    "clf__depth": randint(3, 9),
     # number of trees: whole numbers 200..1000
-    "clf__iterations": randint(200, 1001),
-    # step size, sampled on a log scale because it acts multiplicatively
-    # (0.01 -> 0.03 matters as much as 0.1 -> 0.3)
-    "clf__learning_rate": loguniform(0.01, 0.3),
-    # L2 penalty on leaf values, also log scale: 1..30
-    "clf__l2_leaf_reg": loguniform(1, 30),
-    # fraction of features each split may look at: 0.3..1.0
-    "clf__rsm": uniform(0.3, 0.7),
-    # randomness added to split scores (0 = none): 0..5
-    "clf__random_strength": uniform(0, 5),
-    # how unevenly rows are weighted per tree (0 = all equal): 0..2
-    "clf__bagging_temperature": uniform(0, 2),
+    "iterations": randint(200, 1001),
+    # step size: 0.1..0.3, sampled on a log scale because it acts
+    # multiplicatively (0.1 -> 0.15 matters about as much as 0.2 -> 0.3)
+    "learning_rate": loguniform(0.1, 0.3),
+    # tree depth: whole numbers 3..8, around CatBoost's default of 6
+    "depth": randint(3, 9),
+    # L2 penalty on leaf values: 1..30 on a log scale, around the default of 3
+    # (the earlier sweep found no real difference between 3 and 10)
+    "l2_leaf_reg": loguniform(1, 30),
+    # drop words used in fewer than this many responses: 2, 3, 4 or 5.
+    # One value shared by every text answer (TFIDF_MIN_DF in train_catboost.py)
+    "min_df": randint(2, 6),
+    # fraction of features each split may look at: 0.3..1.0, uniform
+    "rsm": uniform(0.3, 0.7),
+    # randomness added to split scores (0 = none, default 1): 0..5.
+    # More randomness makes it harder to memorise the training data.
+    "random_strength": uniform(0, 5),
+    # how unevenly rows are weighted per tree (0 = all equal, default 1): 0..2
+    "bagging_temperature": uniform(0, 2),
 }
-# Drop words used in fewer than min_df responses. With separate text each
-# answer has its own vectorizer, so each gets its own min_df.
-TEXT_STEPS = TEXT_FIELDS if SEPARATE_TEXT else ["text"]
-for step in TEXT_STEPS:
-    SEARCH_SPACE[f"features__{step}__min_df"] = [2, 3, 5, 10]
 
 
-def short_name(param):
-    """'clf__depth' -> 'depth', 'features__color__min_df' -> 'color__min_df'."""
-    return param.removeprefix("clf__").removeprefix("features__")
+def make_model(struct_cols, cfg):
+    """Pipeline for one sampled configuration."""
+    clf_params = {k: v for k, v in cfg.items() if k != "min_df"}
+    pipe = build_pipeline(struct_cols, {**CATBOOST_PARAMS, **clf_params})
+    # Apply the one min_df to every text vectorizer in the pipeline.
+    text_steps = TEXT_FIELDS if SEPARATE_TEXT else ["text"]
+    pipe.set_params(**{f"features__{s}__min_df": cfg["min_df"]
+                       for s in text_steps})
+    return pipe
+
+
+def to_python(v):
+    """numpy number -> plain Python number, so it can be saved as JSON."""
+    return v.item() if hasattr(v, "item") else v
 
 
 def main():
@@ -86,45 +102,44 @@ def main():
     groups_dev = ids[dev_mask].values
 
     # ---- randomized search
-    search = RandomizedSearchCV(
-        build_pipeline(struct_cols),
-        SEARCH_SPACE,
-        n_iter=args.n_iter,
-        cv=GroupKFold(n_splits=N_FOLDS),   # folds grouped by student id
-        scoring={"acc": "accuracy", "f1": "f1_macro",
-                 "log_loss": "neg_log_loss"},
-        refit="log_loss",          # pick the best by log loss, then refit it
-                                   # on all development data
-        return_train_score=True,   # also record training accuracy
-        random_state=SEED,         # same random configurations every run
-        n_jobs=1,                  # CatBoost already uses every CPU core
-        verbose=1,
-    )
+    # random_state fixes the draws, so every run tries the same configurations.
+    configs = [{k: to_python(v) for k, v in cfg.items()}
+               for cfg in ParameterSampler(SEARCH_SPACE, n_iter=args.n_iter,
+                                           random_state=SEED)]
+    # The same 5 folds (grouped by student id) for every configuration.
+    cv = GroupKFold(n_splits=N_FOLDS)
+
     print(f"Trying {args.n_iter} configurations x {N_FOLDS} folds...")
+    records = []
     t0 = time.time()
-    search.fit(X_dev, y_dev, groups=groups_dev)
+    for i, cfg in enumerate(configs, 1):
+        scores = cross_validate(
+            make_model(struct_cols, cfg), X_dev, y_dev, groups=groups_dev,
+            cv=cv, scoring={"acc": "accuracy", "f1": "f1_macro",
+                            "log_loss": "neg_log_loss"},
+            return_train_score=True,   # also record training accuracy
+        )
+        # sklearn stores log loss negated (so "higher is better" for every
+        # score); flip the sign back so lower = better, as usual.
+        ll = -scores["test_log_loss"]
+        records.append({
+            **cfg,
+            "cv_log_loss_mean": ll.mean(),
+            "cv_log_loss_std": ll.std(),
+            "cv_acc_mean": scores["test_acc"].mean(),
+            "cv_acc_std": scores["test_acc"].std(),
+            "cv_f1_mean": scores["test_f1"].mean(),
+            "train_acc_mean": scores["train_acc"].mean(),
+            "fit_seconds": scores["fit_time"].mean(),
+        })
+        print(f"[{i}/{args.n_iter}] logloss={ll.mean():.4f}  "
+              f"acc={scores['test_acc'].mean():.4f}  "
+              f"({time.time() - t0:.0f}s)", flush=True)
     print(f"Search took {time.time() - t0:.0f}s")
 
-    # ---- tidy the results into one table and save it
-    cv = pd.DataFrame(search.cv_results_)
-    # one column per setting, without the "clf__" / "features__" prefix
-    params = pd.DataFrame(list(cv["params"]))
-    params.columns = [short_name(c) for c in params.columns]
-    results = pd.concat([
-        params,
-        pd.DataFrame({
-            # sklearn stores log loss negated (so "higher is better" for every
-            # score); flip the sign back so lower = better, as usual.
-            "cv_log_loss_mean": -cv["mean_test_log_loss"],
-            "cv_log_loss_std": cv["std_test_log_loss"],
-            "cv_acc_mean": cv["mean_test_acc"],
-            "cv_acc_std": cv["std_test_acc"],
-            "cv_f1_mean": cv["mean_test_f1"],
-            "train_acc_mean": cv["mean_train_acc"],
-            "fit_seconds": cv["mean_fit_time"],
-        }),
-    ], axis=1).sort_values("cv_log_loss_mean").reset_index(drop=True)
-
+    # ---- save every configuration, best (lowest log loss) first
+    results = (pd.DataFrame(records).sort_values("cv_log_loss_mean")
+               .reset_index(drop=True))
     os.makedirs("params", exist_ok=True)
     results.to_csv("params/catboost_search_results.csv", index=False)
     print("\nSaved all configurations to params/catboost_search_results.csv")
@@ -133,9 +148,14 @@ def main():
     print(results.head(5).to_string(index=False,
                                     float_format=lambda v: f"{v:.4f}"))
 
-    # ---- evaluate the best configuration once on the test set
-    # search.best_estimator_ was already refitted on all development data.
-    best = search.best_estimator_
+    # ---- refit the best configuration on all development data, test once
+    best_row = results.iloc[0]
+    best_cfg = {k: to_python(best_row[k]) for k in SEARCH_SPACE}
+    for k in ["iterations", "depth", "min_df"]:  # whole-number settings
+        best_cfg[k] = int(best_cfg[k])
+    best = make_model(struct_cols, best_cfg)
+    best.fit(X_dev, y_dev)
+
     proba = best.predict_proba(X_test)
     pred = proba.argmax(axis=1)
     labels = [LABEL_INV[i] for i in range(3)]
@@ -145,22 +165,20 @@ def main():
     cm = confusion_matrix(y_test, pred, labels=[0, 1, 2])
 
     print("\n=== BEST CONFIGURATION ON TEST SET ===")
+    print(f"Settings : {best_cfg}")
     print(f"Accuracy : {test_acc:.4f}\nMacro-F1 : {test_f1:.4f}\n"
           f"Log loss : {test_ll:.4f}")
     print("Confusion matrix (rows = true, columns = predicted):")
     print(pd.DataFrame(cm, index=labels, columns=labels))
 
-    best_row = results.iloc[0]
-    best_params = {short_name(k): (v.item() if hasattr(v, "item") else v)
-                   for k, v in search.best_params_.items()}
     with open("params/catboost_search_best.json", "w") as f:
         json.dump({
             "model": "catboost_random_search",
             "n_iter": args.n_iter,
             "separate_text": SEPARATE_TEXT,
             "fixed_params": {k: v for k, v in CATBOOST_PARAMS.items()
-                             if "clf__" + k not in SEARCH_SPACE},
-            "best_params": best_params,
+                             if k not in SEARCH_SPACE},
+            "best_params": best_cfg,
             "cv_log_loss": float(best_row["cv_log_loss_mean"]),
             "cv_acc": float(best_row["cv_acc_mean"]),
             "cv_f1": float(best_row["cv_f1_mean"]),

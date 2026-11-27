@@ -45,28 +45,37 @@ from preprocess import LABEL_INV, load_data, split_by_student
 SEED = 42        # same seed as train.py -> same test students
 TEST_FRAC = 0.2  # same test fraction as train.py
 N_FOLDS = 5      # number of cross-validation folds
-TFIDF_MIN_DF = 2 # ignore words used in fewer than 2 responses
+TFIDF_MIN_DF = 3 # ignore words used in fewer than 3 responses (tuned)
 # True  = one TF-IDF vectorizer per text answer, so "orange" as a colour and
 #         "orange" in a food answer become different features.
 # False = glue all four answers into one string with one vectorizer.
 SEPARATE_TEXT = True
 TEXT_FIELDS = ["food", "color", "song", "feeling"]
 
-# One fixed CatBoost configuration. These are common starting values for a
-# small dataset; each is explained below.
+# CatBoost configuration. The tuned values come from the randomized search in
+# search_catboost.py (best of 40 by validation log loss; see
+# params/catboost_search_best.json). Each setting is explained below.
 CATBOOST_PARAMS = {
     # Number of trees to build. More trees = more chances to fix mistakes,
     # but also more risk of memorising the training data.
-    "iterations": 500,
+    "iterations": 352,
     # How much each new tree is allowed to change the prediction. Small
-    # values (0.01-0.1) learn slowly but generalise better.
-    "learning_rate": 0.05,
-    # Depth of each tree. Depth 6 = up to 2^6 = 64 leaves per tree.
+    # values learn slowly but generalise better.
+    "learning_rate": 0.1193,
+    # Depth of each tree. Depth 5 = up to 2^5 = 32 leaves per tree.
     # Shallower trees are simpler and overfit less.
-    "depth": 6,
+    "depth": 5,
     # L2 regularization on the leaf values: larger = smoother, more
-    # cautious predictions. 3 is CatBoost's default.
+    # cautious predictions. CatBoost's default is 3.
     "l2_leaf_reg": 3,
+    # Fraction of features each split may look at (1 = all of them).
+    # Looking at a random subset adds variety between trees.
+    "rsm": 0.6139,
+    # Random noise added to split scores (default 1). More noise makes it
+    # harder to memorise the training data.
+    "random_strength": 2.4281,
+    # How unevenly rows are weighted per tree (0 = all equal, default 1).
+    "bagging_temperature": 0.2029,
     # "MultiClass" = softmax cross-entropy loss, for our 3 sports.
     "loss_function": "MultiClass",
     # Fix the randomness so every run gives the same result.
@@ -228,6 +237,18 @@ def main():
             "confusion_matrix": cm.tolist(),
         }, f, indent=2)
     print("\nSaved results to params/catboost_results.json")
+
+    # Add (or replace) a CatBoost row in the shared comparison table, so it
+    # sits next to the models from train.py.
+    table_path = "params/results.csv"
+    row = {"model": "CatBoost", "cv_acc": float(cv_acc.mean()),
+           "test_acc": test_acc, "test_f1": test_f1}
+    table = (pd.read_csv(table_path) if os.path.exists(table_path)
+             else pd.DataFrame(columns=list(row)))
+    table = table[table["model"] != "CatBoost"]  # drop the old row, if any
+    table = pd.concat([table, pd.DataFrame([row])], ignore_index=True)
+    table.to_csv(table_path, index=False)
+    print(f"Updated the CatBoost row in {table_path}")
 
 
 if __name__ == "__main__":
