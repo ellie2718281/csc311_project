@@ -87,24 +87,27 @@ LABEL_MAP = {"Soccer": 0, "Baseball": 1, "Basketball": 2}
 LABEL_INV = {v: k for k, v in LABEL_MAP.items()}
 
 
-def _parse_price(val):
-    """Parse price strings like '$1,000' or '$200-$300' (range → midpoint).
+_PRICE_ZERO_RE = re.compile(
+    r"(?i)\b(zero|none|nothing|unwilling|not willing|won'?t pay|wouldn'?t pay|"
+    r"not pay to|not pay for|pay me to|no i don'?t)\b"
+)
 
-    Returns NaN for blanks or answers with no number in them (e.g. "free"),
-    which make_features later fills with the median.
-    """
+
+def _parse_price(val):
     if pd.isna(val):
         return np.nan
-    # Drop "$" and thousands separators so "$1,000" becomes "1000".
     s = str(val).replace("$", "").replace(",", "").strip()
-    # A range like "200-300" (hyphen or en dash) becomes its midpoint, 250.
-    m = re.match(r"(\d+(?:\.\d+)?)\s*[-–]\s*(\d+(?:\.\d+)?)", s)
+    # Range anywhere in the string ("Around $150–200", "CAD 400-500") → midpoint.
+    m = re.search(r"(\d+(?:\.\d+)?)\s*[-–]\s*(\d+(?:\.\d+)?)", s)
     if m:
         return (float(m.group(1)) + float(m.group(2))) / 2
-    # Otherwise take the first number that appears at the start.
-    m = re.match(r"(\d+(?:\.\d+)?)", s)
+    # Any number anywhere ("Around $100 CAD", "CAD 50", "At most 300 CAD").
+    m = re.search(r"(\d+(?:\.\d+)?)", s)
     if m:
         return float(m.group(1))
+    # No number — explicit unwillingness → 0, everything else → NaN (imputed later).
+    if _PRICE_ZERO_RE.search(s):
+        return 0.0
     return np.nan
 
 
@@ -147,10 +150,13 @@ def make_features(df):
     feats = pd.concat([feats, _multihot(df[SEASON_COL], SEASONS).add_prefix("season_")], axis=1)
     feats = pd.concat([feats, _multihot(df[MUSIC_COL],  MUSIC_GENRES).add_prefix("music_")], axis=1)
 
-    # Price: parse to a number, then fill unparseable answers with the median
-    # (median rather than mean, because a few huge prices would skew a mean).
     price = df[PRICE_COL].apply(_parse_price)
-    feats["price"] = price.fillna(price.median())
+    feats["price_missing"] = price.isna().astype(int)
+    # Winsorize at 99th percentile before log-transforming to reduce leverage of
+    # extreme responses (e.g. $10 000) without discarding them entirely.
+    price_cap = price.quantile(0.99)
+    price = price.clip(upper=price_cap)
+    feats["price"] = np.log1p(price)  # NaN stays NaN; imputed inside training pipelines
 
     return feats
 

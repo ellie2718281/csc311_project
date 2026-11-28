@@ -5,6 +5,7 @@ import pandas as pd
 from sklearn.pipeline import Pipeline
 from sklearn.compose import ColumnTransformer
 from sklearn.preprocessing import StandardScaler
+from sklearn.impute import SimpleImputer
 from sklearn.decomposition import TruncatedSVD
 from sklearn.feature_extraction.text import TfidfVectorizer, CountVectorizer
 from sklearn.feature_selection import SelectKBest, chi2
@@ -84,6 +85,14 @@ class NBTransformer(BaseEstimator, TransformerMixin):
         return X.multiply(self.weights_) if sp.issparse(X) else X * self.weights_
 
 
+def _struct_transformer():
+    # Impute missing price values from training fold only, then standardize.
+    return Pipeline([
+        ("imputer", SimpleImputer(strategy="median")),
+        ("scaler",  StandardScaler()),
+    ])
+
+
 def main():
     print("Loading data...")
     df, X_struct, X_text, y, ids = load_data()
@@ -116,7 +125,7 @@ def main():
     print("\n[Softmax] combined text")
     pipe = Pipeline([
         ("features", ColumnTransformer([
-            ("struct", StandardScaler(), struct_cols),
+            ("struct", _struct_transformer(), struct_cols),
             ("text",   TfidfVectorizer(), "_text_all"),
         ])),
         ("clf", LogisticRegression(solver="saga", max_iter=5000)),
@@ -136,7 +145,7 @@ def main():
     print("\n[Softmax] separate text columns")
     pipe_sep = Pipeline([
         ("features", ColumnTransformer([
-            ("struct",  StandardScaler(),                                        struct_cols),
+            ("struct",  _struct_transformer(),                                    struct_cols),
             ("food",    TfidfVectorizer(),   "_food"),
             ("color",   TfidfVectorizer(),   "_color"),
             ("song",    TfidfVectorizer(),   "_song"),
@@ -162,7 +171,7 @@ def main():
     print("\n[Softmax] SVD on text")
     pipe_svd = Pipeline([
         ("features", ColumnTransformer([
-            ("struct", StandardScaler(), struct_cols),
+            ("struct", _struct_transformer(), struct_cols),
             ("text", Pipeline([
                 ("tfidf", TfidfVectorizer(min_df=3)),
                 ("svd",   TruncatedSVD(random_state=42)),
@@ -185,7 +194,7 @@ def main():
     print("\n[Softmax] domain interactions")
     pipe_inter = Pipeline([
         ("features", ColumnTransformer([
-            ("struct", StandardScaler(), struct_cols_inter),
+            ("struct", _struct_transformer(), struct_cols_inter),
             ("text",   TfidfVectorizer(), "_text_all"),
         ])),
         ("clf", LogisticRegression(solver="saga", max_iter=5000)),
@@ -205,7 +214,7 @@ def main():
     print("\n[GBDT] random search, 60 trials")
     pipe_gbdt = Pipeline([
         ("features", ColumnTransformer([
-            ("struct", StandardScaler(), struct_cols),
+            ("struct", _struct_transformer(), struct_cols),
             ("text",   TfidfVectorizer(), "_text_all"),
         ])),
         ("clf", GradientBoostingClassifier(n_estimators=200, random_state=42)),
@@ -228,7 +237,7 @@ def main():
     print("\n[LinearSVC] combined text")
     pipe_svm = Pipeline([
         ("features", ColumnTransformer([
-            ("struct", StandardScaler(), struct_cols),
+            ("struct", _struct_transformer(), struct_cols),
             ("text",   TfidfVectorizer(), "_text_all"),
         ])),
         ("clf", LinearSVC(max_iter=10000, dual=True)),
@@ -249,7 +258,7 @@ def main():
     print("\n[LinearSVC] separate text columns")
     pipe_svm_sep = Pipeline([
         ("features", ColumnTransformer([
-            ("struct",  StandardScaler(),  struct_cols),
+            ("struct",  _struct_transformer(),  struct_cols),
             ("food",    TfidfVectorizer(), "_food"),
             ("color",   TfidfVectorizer(), "_color"),
             ("song",    TfidfVectorizer(), "_song"),
@@ -283,7 +292,7 @@ def main():
     print("\n[NBSVM] NB-weighted TF features + LinearSVC")
     pipe_nbsvm = Pipeline([
         ("features", ColumnTransformer([
-            ("struct", StandardScaler(), struct_cols),
+            ("struct", _struct_transformer(), struct_cols),
             ("text", Pipeline([
                 ("tfidf", TfidfVectorizer(stop_words="english")),
                 ("nb",    NBTransformer()),
@@ -337,8 +346,9 @@ def main():
     # LDA on structured features only (Gaussian assumption) 
     print("\n[LDA] structured features")
     pipe_lda = Pipeline([
-        ("scaler", StandardScaler()),
-        ("clf",    LinearDiscriminantAnalysis(solver="lsqr")),
+        ("imputer", SimpleImputer(strategy="median")),
+        ("scaler",  StandardScaler()),
+        ("clf",     LinearDiscriminantAnalysis(solver="lsqr")),
     ])
     grid_lda = {
         "clf__shrinkage": [None, "auto", 0.1, 0.3, 0.5, 0.7],
@@ -393,12 +403,8 @@ def main():
     print(f"  weights: softmax={w_sm/total:.2f}, gbdt={w_gb/total:.2f}, nb={w_nb/total:.2f}, "
           f"lda={w_lda/total:.2f}, svm={w_svm/total:.2f}, nbsvm={w_nbsvm/total:.2f}")
 
-    # final comparison table 
+    # final comparison table
     print_results(results)
-
-    # evaluate best single model on test
-    best_name, best_cv_acc = max(results, key=lambda x: x[1])
-    print(f"\nBest single model: {best_name} (cv={best_cv_acc:.4f})")
 
     all_estimators = {
         "Softmax (combined text)": (softmax_best,       X_te),
@@ -411,28 +417,44 @@ def main():
         "NBSVM":                   (nbsvm_best,          X_te),
         **{f"NB ({k})": (v[1], X_te) for k, v in nb_estimators.items()},
     }
+
+    # evaluate every model on the held-out test set (touched once, after all tuning)
+    print("\n=== Test-set evaluation (all models) ===")
+    labels = [LABEL_INV[i] for i in range(3)]
+    test_rows = []
+    for name, cv_acc in results:
+        est, X_te_ = all_estimators[name]
+        preds = est.predict(X_te_)
+        t_acc = accuracy_score(y_te, preds)
+        t_f1  = f1_score(y_te, preds, average="macro")
+        test_rows.append({"model": name, "cv_acc": cv_acc,
+                          "test_acc": t_acc, "test_f1": t_f1})
+        print(f"  {name:<35} test_acc={t_acc:.4f}  macro-f1={t_f1:.4f}")
+
+    # ensemble row
+    test_rows.append({"model": "Ensemble (weighted soft vote)",
+                      "cv_acc": None, "test_acc": ensemble_acc, "test_f1": ensemble_f1})
+    print(f"  {'Ensemble (weighted soft vote)':<35} test_acc={ensemble_acc:.4f}  macro-f1={ensemble_f1:.4f}")
+
+    # confusion matrix + per-class report for the best single model
+    best_name, best_cv_acc = max(results, key=lambda x: x[1])
     best_est, best_X_te = all_estimators[best_name]
     test_preds = best_est.predict(best_X_te)
-    test_acc   = accuracy_score(y_te, test_preds)
-    test_f1    = f1_score(y_te, test_preds, average="macro")
-    print(f"Test acc={test_acc:.4f}  macro-f1={test_f1:.4f}")
-
-    print("\nConfusion matrix:")
-    cm     = confusion_matrix(y_te, test_preds)
-    labels = [LABEL_INV[i] for i in range(3)]
+    print(f"\nBest single model: {best_name} (cv={best_cv_acc:.4f})")
+    print("\nClassification report:")
+    from sklearn.metrics import classification_report
+    print(classification_report(y_te, test_preds, target_names=labels))
+    print("Confusion matrix (rows=true, cols=pred):")
+    cm = confusion_matrix(y_te, test_preds)
     print(pd.DataFrame(cm, index=labels, columns=labels))
 
+    # confusion matrix for ensemble
+    print("\nEnsemble confusion matrix (rows=true, cols=pred):")
+    cm_ens = confusion_matrix(y_te, ensemble_preds)
+    print(pd.DataFrame(cm_ens, index=labels, columns=labels))
+
     # save results table as CSV
-    results_df = pd.DataFrame(results, columns=["model", "cv_acc"])
-    results_df["test_acc"] = None
-    results_df["test_f1"]  = None
-    results_df.loc[results_df["model"] == best_name, "test_acc"] = test_acc
-    results_df.loc[results_df["model"] == best_name, "test_f1"]  = test_f1
-    ensemble_row = pd.DataFrame([{
-        "model": "Ensemble (weighted soft vote)",
-        "cv_acc": None, "test_acc": ensemble_acc, "test_f1": ensemble_f1,
-    }])
-    results_df = pd.concat([results_df, ensemble_row], ignore_index=True)
+    results_df = pd.DataFrame(test_rows)
     results_df.to_csv("params/results.csv", index=False)
     print("\nSaved results to params/results.csv")
 
