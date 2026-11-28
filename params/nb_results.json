@@ -1,0 +1,145 @@
+{
+  "split": {
+    "seed": 42,
+    "test_fraction": 0.2,
+    "cv_folds": 5,
+    "development_students": 232,
+    "test_students": 58,
+    "development_rows": 696,
+    "test_rows": 174
+  },
+  "candidates_evaluated": 1152,
+  "validation": [
+    {
+      "model": "BernoulliNB",
+      "params": {
+        "clf__alpha": 0.5,
+        "features__text__binary": true,
+        "features__text__min_df": 3,
+        "features__text__ngram_range": [
+          1,
+          1
+        ],
+        "features__text__stop_words": "english",
+        "select__percentile": 75
+      },
+      "cv_accuracy": 0.9167129201356768,
+      "cv_accuracy_std": 0.017087066232136922,
+      "cv_macro_f1": 0.9168066071549598,
+      "cv_macro_f1_std": 0.01728554422831628
+    },
+    {
+      "model": "MultinomialNB",
+      "params": {
+        "clf__alpha": 0.5,
+        "features__text__binary": false,
+        "features__text__min_df": 3,
+        "features__text__ngram_range": [
+          1,
+          1
+        ],
+        "features__text__stop_words": "english",
+        "select__percentile": 50
+      },
+      "cv_accuracy": 0.9023126734505089,
+      "cv_accuracy_std": 0.03925156091630726,
+      "cv_macro_f1": 0.9017052448494516,
+      "cv_macro_f1_std": 0.03996520983933152
+    },
+    {
+      "model": "ComplementNB",
+      "params": {
+        "clf__alpha": 0.01,
+        "features__text__binary": false,
+        "features__text__min_df": 3,
+        "features__text__ngram_range": [
+          1,
+          1
+        ],
+        "features__text__stop_words": "english",
+        "select__percentile": 100
+      },
+      "cv_accuracy": 0.8994141227258712,
+      "cv_accuracy_std": 0.02551742398633922,
+      "cv_macro_f1": 0.8995057596407774,
+      "cv_macro_f1_std": 0.025475922192581706
+    }
+  ],
+  "selected": {
+    "model": "BernoulliNB",
+    "params": {
+      "clf__alpha": 0.5,
+      "features__text__binary": true,
+      "features__text__min_df": 3,
+      "features__text__ngram_range": [
+        1,
+        1
+      ],
+      "features__text__stop_words": "english",
+      "select__percentile": 75
+    },
+    "cv_accuracy": 0.9167129201356768,
+    "cv_accuracy_std": 0.017087066232136922,
+    "cv_macro_f1": 0.9168066071549598,
+    "cv_macro_f1_std": 0.01728554422831628
+  },
+  "test": {
+    "accuracy": 0.896551724137931,
+    "macro_f1": 0.8966715361699688,
+    "labels": [
+      "Soccer",
+      "Baseball",
+      "Basketball"
+    ],
+    "confusion_matrix": [
+      [
+        50,
+        6,
+        2
+      ],
+      [
+        0,
+        54,
+        4
+      ],
+      [
+        3,
+        3,
+        52
+      ]
+    ],
+    "classification_report": {
+      "Soccer": {
+        "precision": 0.9433962264150944,
+        "recall": 0.8620689655172413,
+        "f1-score": 0.9009009009009009,
+        "support": 58.0
+      },
+      "Baseball": {
+        "precision": 0.8571428571428571,
+        "recall": 0.9310344827586207,
+        "f1-score": 0.8925619834710744,
+        "support": 58.0
+      },
+      "Basketball": {
+        "precision": 0.896551724137931,
+        "recall": 0.896551724137931,
+        "f1-score": 0.896551724137931,
+        "support": 58.0
+      },
+      "accuracy": 0.896551724137931,
+      "macro avg": {
+        "precision": 0.8990302692319608,
+        "recall": 0.896551724137931,
+        "f1-score": 0.8966715361699688,
+        "support": 174.0
+      },
+      "weighted avg": {
+        "precision": 0.8990302692319608,
+        "recall": 0.896551724137931,
+        "f1-score": 0.8966715361699689,
+        "support": 174.0
+      }
+    }
+  }
+}
